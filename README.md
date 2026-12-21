@@ -7,7 +7,7 @@
     <a href="docs/INSTALL.md">安装教程</a> ·
     <a href="README.en.md">English</a>
   </p>
-  <p>公开测试版 · HarmonyOS PC / API 26 · MIT</p>
+  <p>公开测试版 · HarmonyOS PC / API 26 · MITNC-1.0</p>
 </div>
 
 这是 [Kimi Code](https://www.kimi.com/code) 的非官方鸿蒙 PC 移植版。它把 Kimi Code 的网页界面和运行环境打包成一个独立应用，让你在自己的项目目录中使用 Kimi Code，无需额外安装 Node、Python 或 Git。安装包内置 Kimi Code 2.2.0，安装后可在应用内更新到官方最新版。
@@ -63,4 +63,4 @@ KIMI_UNSIGNED_ONLY=1 scripts/build.sh release
 
 ## 许可
 
-本项目代码采用 [MIT](LICENSE) 许可，内置组件遵循各自的[第三方许可](THIRD-PARTY-NOTICES.md)。这是社区移植项目，与 Moonshot AI、华为无隶属或官方维护关系。
+本项目代码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 许可，内置组件遵循各自的[第三方许可](THIRD-PARTY-NOTICES.md)。这是社区移植项目，与 Moonshot AI、华为无隶属或官方维护关系。

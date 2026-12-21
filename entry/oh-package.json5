@@ -4,7 +4,7 @@
   "description": "Kimi Code 鸿蒙PC 外壳入口模块",
   "main": "",
   "author": "",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "dependencies": {
     "libkimihost.so": "file:./src/main/cpp/types/libkimihost"
   }

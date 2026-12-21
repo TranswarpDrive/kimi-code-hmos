@@ -7,7 +7,7 @@
     <a href="docs/INSTALL.md">Installation guide</a> ·
     <a href="README.md">中文</a>
   </p>
-  <p>Public preview · HarmonyOS PC / API 26 · MIT</p>
+  <p>Public preview · HarmonyOS PC / API 26 · MITNC-1.0</p>
 </div>
 
 An unofficial HarmonyOS PC port of [Kimi Code](https://www.kimi.com/code). It bundles the Kimi Code Web UI and its runtime in a standalone app, so you can work with your local projects without installing Node, Python or Git separately. The HAP ships with Kimi Code 2.2.0, and you can update to the latest official release from inside the app.
@@ -63,4 +63,4 @@ Maintained by [@TranswarpDrive](https://github.com/TranswarpDrive), with develop
 
 ## License
 
-The project code uses the [MIT license](LICENSE). Bundled components keep their own [licenses](THIRD-PARTY-NOTICES.md). This is a community port, not an official Moonshot AI or Huawei project.
+The project code uses the [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Bundled components keep their own [licenses](THIRD-PARTY-NOTICES.md). This is a community port, not an official Moonshot AI or Huawei project.

@@ -470,7 +470,8 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.shell_bg'))
-    .onKeyEventDispatch((event: KeyEvent) => {
+    // 在子组件处理后响应 Esc；onKeyEventDispatch 会截住发给 ArkWeb 的物理按键。
+    .onKeyEvent((event: KeyEvent) => {
       if (this.updateExpanded && event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
         this.updateExpanded = false;
         return true;

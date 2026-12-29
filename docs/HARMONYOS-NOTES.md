@@ -69,8 +69,11 @@
 - ArkWeb 的 Ctrl+V 以应用身份读系统剪贴板：没有 `READ_PASTEBOARD` 时，粘贴其他应用复制的内容，页面 paste 事件的
   clipboardData 为空（剪贴板服务日志 `IsPermissionGranted# permission denied`）；授权后其他应用复制的图片（含文件管理器的
   `text/uri`）以 `image/png` 文件交给页面，上游 Web 自己处理成附件。2026-11-13 在 MOR-M1 上用 DevTools 对比验证。
-  撤销已授予的用户权限会让系统结束应用进程。uitest 与 HoKit 投屏的 Ctrl+V 都到不了 ArkWeb（HoKit 自己同步文本后用输入法注入），
-  测粘贴要用 `setWebDebuggingAccess` + CDP `Input.dispatchKeyEvent`（`commands: ['paste']`）。
+  撤销已授予的用户权限会让系统结束应用进程。2026-11-18 补齐实际键盘验收：0.4.0 的根节点 `onKeyEventDispatch`
+  会截住发给 ArkWeb 的物理按键，返回 false 也不会继续分发给子组件；0.4.2 改为冒泡阶段 `onKeyEvent` 后，
+  用户在本机 Ctrl+V 粘贴 QQ 图片成功，HoKit 画面与 PasteboardService 读取记录共同确认。
+  HoKit 当前普通投屏的 Ctrl+V 会读取 Mac 剪贴板纯文字再用输入法发送，不能替代本机图片粘贴验收；
+  CDP paste 命令只适合权限和内容格式对照，不能用它证明实际 Ctrl+V 已经打通。
 - `signature generate` 按 module.json5 里申请的受限权限生成调试 Profile 的 `allowed-acls`；新增受限权限后要 `--force`
   重新生成（证书也会换新，已安装的旧签名应用需先卸载）。调试 Profile 有效期一年。
 - 本机 `~/.ohos/config/` 里还有其他项目的自动签名材料；本项目的材料名为 `default_kimi-code-hmos_*`。

@@ -47,8 +47,10 @@ test('missing native runtime fails explicitly instead of running a host command'
   assert.notEqual(noFile.status, 0);
 });
 
-test('packaged executable declarations match all generated command launchers', () => {
+test('the app declares an independently signed private HNP and generates every expected binary', () => {
   const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/module.json5'), 'utf8');
-  const declared = [...source.matchAll(/"path":\s*"libs\/arm64-v8a\/([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(declared.sort(), COMMANDS.map(name => `${name}.bin`).sort());
+  const module = JSON.parse(source.replace(/^\s*\/\/.*$/gm, '')).module;
+  assert.deepEqual(module.hnpPackages, [{ package: 'kimiruntime.hnp', type: 'private', independentSign: true }]);
+  assert.equal(module.executableBinaryPaths, undefined);
+  assert.equal(COMMANDS.length, 9);
 });

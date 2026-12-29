@@ -4,8 +4,7 @@
 #   vendor/git/git-<ver>-ohos-arm64/              鸿蒙版 Git
 #   vendor/python/python-<ver>-ohos-arm64/        鸿蒙版 Python
 #   vendor/tools/rg                                musl ARM64 ripgrep
-#   vendor/kimi-code/package/                    kimi-code npm 包（dist/、dist-web/）
-#   vendor/kimi-deps/node_modules/               kimi 的运行时依赖（ws、qrcode，按 runtime/kimi-deps 锁定）
+#   vendor/kimi-code/package/                    官方 npm 包（dist/、web-dist/）
 # 已下载且校验通过的文件会被复用。
 set -euo pipefail
 
@@ -96,7 +95,7 @@ integrity_of() { printf 'sha512-%s' "$(openssl dgst -sha512 -binary "$1" | opens
 if [[ ! -f "$kimi_archive" || "$(integrity_of "$kimi_archive")" != "$KIMI_CODE_INTEGRITY" ]]; then
   rm -f "$kimi_archive"
   log "下载 @moonshot-ai/kimi-code@$KIMI_CODE_VERSION"
-  (cd "$VENDOR/downloads" && npm pack "@moonshot-ai/kimi-code@$KIMI_CODE_VERSION" --ignore-scripts --silent >/dev/null)
+  (cd "$VENDOR/downloads" && npm pack "@moonshot-ai/kimi-code@$KIMI_CODE_VERSION" --registry=https://registry.npmjs.org --ignore-scripts --silent >/dev/null)
 fi
 actual="$(integrity_of "$kimi_archive")"
 [[ "$actual" == "$KIMI_CODE_INTEGRITY" ]] || die "kimi-code integrity 不匹配：$actual"
@@ -107,14 +106,19 @@ rm -rf "$kimi_dir" && mkdir -p "$kimi_dir"
 tar -xzf "$kimi_archive" -C "$kimi_dir"
 [[ -f "$kimi_dir/package/dist/main.mjs" ]] || die "kimi-code 包结构异常：缺少 dist/main.mjs"
 
-# --- kimi 运行时依赖（在我们自己的目录里按锁文件安装，不执行任何安装脚本） ---------
-deps_dir="$VENDOR/kimi-deps"
-mkdir -p "$deps_dir"
-cp "$ROOT/runtime/kimi-deps/package.json" "$ROOT/runtime/kimi-deps/package-lock.json" "$deps_dir/"
-log "安装 kimi 运行时依赖（npm ci --omit=dev --ignore-scripts）"
-npm ci --prefix "$deps_dir" --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --prefer-offline --silent
-[[ -d "$deps_dir/node_modules/ws" && -d "$deps_dir/node_modules/qrcode" ]] || die "运行时依赖安装失败"
+# 新版把 ws、qrcode 等依赖编入主程序。若上游重新引入外部依赖，必须先更新打包逻辑。
+node -e '
+  const pkg = require(process.argv[1]);
+  if (pkg.name !== "@moonshot-ai/kimi-code" || pkg.version !== process.argv[2] ||
+      pkg.bin?.kimi !== "dist/main.mjs" || Object.keys(pkg.dependencies || {}).length) {
+    throw new Error("Kimi 包名、版本、入口或外部依赖已变化，请检查打包配置");
+  }
+  const semver = require(process.argv[3] + "/lib/node_modules/npm/node_modules/semver");
+  if (!semver.satisfies(process.argv[4], pkg.engines.node)) {
+    throw new Error("随包 Node 不满足 Kimi 要求：" + pkg.engines.node);
+  }
+' "$kimi_dir/package/package.json" "$KIMI_CODE_VERSION" "$node_dir" "$NODE_VERSION"
+[[ -s "$kimi_dir/package/web-dist/index.html" && -s "$kimi_dir/package/web-dist/boot.js" ]] || die "缺少 Kimi Web 资源"
 
 log "完成：$node_dir"
 log "      $kimi_dir/package"
-log "      $deps_dir/node_modules"

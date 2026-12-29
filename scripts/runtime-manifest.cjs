@@ -17,9 +17,13 @@ function add(file, name) {
 }
 const libs = path.join(root, 'entry/libs/arm64-v8a');
 for (const file of fs.readdirSync(libs).sort()) add(path.join(libs, file), `libs/arm64-v8a/${file}`);
+// 内层 ZIP 的内容摘要不受外层 HAP 签名影响。
+for (const name of COMMANDS) {
+  const inner = `kimiruntime/bin/${name}.bin`;
+  add(path.join(root, 'out/hnp-stage', inner), inner);
+}
 const required = [
-  'package/dist/main.mjs', 'package/dist/search-worker.mjs', 'package/package.json',
-  'package/node_modules/ws/package.json', 'package/node_modules/qrcode/package.json', 'npm.tar.gz',
+  'npm.tar.gz',
   'python/lib/python3.14/os.py', 'python/lib/python3.14/ssl.py',
   ...COMMANDS.map(name => `bin/${name}`),
   ...fs.readdirSync(path.join(staged, 'runtime')).map(file => `runtime/${file}`)
@@ -33,5 +37,7 @@ function addTree(directory, prefix) {
   }
 }
 addTree(path.join(staged, 'npm-extract'), `${resource}/npm-extract`);
+// 将所有 Web 静态资源与 CLI 一并锁定，防止打包工具静默遗漏分块或混入旧版本。
+addTree(path.join(staged, 'package'), `${resource}/package`);
 fs.writeFileSync(path.join(staged, 'runtime-manifest.json'), JSON.stringify({ schema: 1, versions, files }, null, 2) + '\n');
 console.log(`Runtime manifest: ${files.length} files`);

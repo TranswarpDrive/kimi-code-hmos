@@ -48,7 +48,6 @@ export default class EntryAbility extends UIAbility {
       } catch (err) {
         Log.warn(`setWindowLayoutFullScreen failed: ${JSON.stringify(err)}`);
       }
-      this.setShellBackground();
     }
     try {
       await windowStage.loadContent('pages/Index');
@@ -59,6 +58,8 @@ export default class EntryAbility extends UIAbility {
     if (this.mainWindow === null) {
       return;
     }
+    // UIContent 就绪前设置背景色，真机会返回 1300002。
+    this.setShellBackground();
     // 自由窗口须隐藏装饰标题才能让页面延伸到三键区下方。
     try {
       this.mainWindow.setWindowDecorVisible(false);

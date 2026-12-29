@@ -6,21 +6,22 @@ import hashlib
 import io
 import json
 import pathlib
+import stat
 import struct
 import sys
 import tarfile
 import zipfile
 
 RESOURCE = "resources/resfile/kimicode/"
+HNP = "hnp/arm64-v8a/kimiruntime.hnp"
 COMMANDS = ["node", "python3", "rg", "git", "git-upload-pack", "git-receive-pack",
             "git-upload-archive", "git-shell", "git-remote-https"]
 REQUIRED = [
-    "module.json", "libs/arm64-v8a/node.bin", "libs/arm64-v8a/python3.bin",
-    "libs/arm64-v8a/rg.bin", "libs/arm64-v8a/git.bin", "libs/arm64-v8a/git-remote-https.bin",
-    "libs/arm64-v8a/libkimihost.so", "libs/arm64-v8a/libkimicompat.so",
+    "module.json", HNP, "libs/arm64-v8a/libkimihost.so", "libs/arm64-v8a/libkimicompat.so",
     "libs/arm64-v8a/libc++_shared.so",
 ] + [RESOURCE + name for name in [
-    "runtime-manifest.json", "package/dist/main.mjs", "package/dist/search-worker.mjs",
+    "runtime-manifest.json", "package/dist/main.mjs", "package/package.json",
+    "package/web-dist/index.html", "package/web-dist/boot.js",
     "runtime/ohos-preload.cjs", "runtime/process-worker.cjs", "runtime/worker-child.cjs", "runtime/runtime-updater.cjs",
     "npm.tar.gz", "npm-extract/node_modules/tar/package.json",
     "npm-extract/node_modules/tar/dist/commonjs/index.min.js",
@@ -82,6 +83,40 @@ def elf_sections(data):
     return sections
 
 
+def verify_hnp(data, version, permissions):
+    expected = {"kimiruntime/bin/" + name + ".bin" for name in COMMANDS}
+    hashes = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+        entries = inner.infolist()
+        names = set(inner.namelist())
+        require(len(names) == len(entries), "Duplicate HNP entries")
+        require(len(entries) <= 32 and sum(e.file_size for e in entries) <= 512 * 1024 * 1024,
+                "Oversized HNP")
+        require({e.filename for e in entries if not e.is_dir()} == expected | {"kimiruntime/hnp.json"},
+                "Unexpected HNP files")
+        for entry in entries:
+            mode = entry.external_attr >> 16
+            require(not stat.S_ISLNK(mode) and not entry.flag_bits & 1, "Unsupported HNP entry")
+            if entry.is_dir():
+                require(entry.filename in {"kimiruntime/", "kimiruntime/bin/"}, "Unexpected HNP directory")
+        require(inner.getinfo("kimiruntime/hnp.json").file_size <= 4096, "Oversized HNP metadata")
+        spec = json.loads(inner.read("kimiruntime/hnp.json"))
+        require(spec == {"type": "hnp-config", "name": "kimiruntime", "version": version, "install": {"links": []}},
+                "HNP name, version or links mismatch")
+        for name in sorted(expected):
+            require(inner.getinfo(name).external_attr >> 16 & 0o111, f"HNP program is not executable: {name}")
+            payload = inner.read(name)
+            sections = elf_sections(payload)
+            require(".permission" in sections, f"Missing ELF permission section: {name}")
+            declared = json.loads(sections[".permission"].rstrip(b"\0"))["requestPermissions"]
+            requested = {item["name"] for item in declared}
+            require("ohos.permission.INHERIT_PARENT_PERMISSION" in requested, f"Missing permission inheritance: {name}")
+            require(requested <= permissions, f"Executable requests undeclared permissions: {name}")
+            hashes[name] = hashlib.sha256(payload).hexdigest()
+            del payload, sections
+    return hashes
+
+
 def verify(hap, release=False, product="default"):
     with zipfile.ZipFile(hap) as archive:
         names = archive.namelist()
@@ -115,42 +150,47 @@ def verify(hap, release=False, product="default"):
         permissions = {item["name"] for item in config["requestPermissions"]}
         require("ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY" in permissions, "Missing JIT permission")
         require("ohos.permission.READ_PASTEBOARD" in permissions, "Missing pasteboard permission for Web paste")
-        binaries = [item["path"] for item in config["executableBinaryPaths"]]
-        require(len(set(binaries)) == len(binaries), "Duplicate executable declarations")
-        expected_binaries = {"libs/arm64-v8a/" + name + ".bin" for name in COMMANDS}
-        require(set(binaries) == expected_binaries, "Missing or unexpected executable declarations")
+        require(not config.get("executableBinaryPaths") and
+                not any(n.startswith("libs/") and n.endswith(".bin") for n in names),
+                "Executables must use the private HNP")
+        packages = config.get("hnpPackages", [])
+        require(len(packages) == 1 and packages[0].get("package") == "kimiruntime.hnp" and
+                packages[0].get("type") == "private" and packages[0].get("independentSign") is True,
+                "Expected an independently signed private HNP")
+        require({n for n in names if n.endswith(".hnp")} == {HNP}, "Unexpected HNP count")
+        require(archive.getinfo(HNP).file_size <= 256 * 1024 * 1024, "Oversized HNP archive")
+        binaries = verify_hnp(archive.read(HNP), app["versionName"], permissions)
         for name in COMMANDS:
             launcher = RESOURCE + "bin/" + name
             require(archive.getinfo(launcher).external_attr >> 16 & 0o111, f"Command launcher is not executable: {name}")
             require(archive.read(launcher).startswith(b"#!/system/bin/sh\n"), f"Invalid command launcher: {name}")
-        for name in binaries:
-            require(name in counts, f"Missing executable: {name}")
-            sections = elf_sections(archive.read(name))
-            require(".permission" in sections, f"Missing ELF permission section: {name}")
-            declared = json.loads(sections[".permission"].rstrip(b"\0"))["requestPermissions"]
-            requested = {item["name"] for item in declared}
-            require("ohos.permission.INHERIT_PARENT_PERMISSION" in requested, f"Missing permission inheritance: {name}")
-            require(requested <= permissions, f"Executable requests undeclared permissions: {name}")
         manifest = json.loads(archive.read(RESOURCE + "runtime-manifest.json"))
         require(manifest["schema"] == 1, "Unknown runtime manifest schema")
         listed = set()
         for item in manifest["files"]:
             name = item["path"]
-            require(name not in listed and name in counts, f"Missing/duplicate manifest entry: {name}")
+            require(name not in listed and (name in counts or name in binaries), f"Missing/duplicate manifest entry: {name}")
             listed.add(name)
-            require(hashlib.sha256(archive.read(name)).hexdigest() == item["sha256"], f"Runtime checksum mismatch: {name}")
+            digest = binaries[name] if name in binaries else hashlib.sha256(archive.read(name)).hexdigest()
+            require(digest == item["sha256"], f"Runtime checksum mismatch: {name}")
         require(set(binaries) <= listed, "Some executables are missing from the runtime manifest")
         require({RESOURCE + "bin/" + name for name in COMMANDS} <= listed, "Command launchers missing from runtime manifest")
         require(any("/_ssl." in name for name in listed), "Python SSL extension missing")
         require(any("/_sqlite3." in name for name in listed), "Python SQLite extension missing")
         require(any("/libssl.so" in name for name in listed), "Python SSL native library missing")
         package = json.loads(archive.read(RESOURCE + "package/package.json"))
+        require(package["name"] == "@moonshot-ai/kimi-code" and package["bin"]["kimi"] == "dist/main.mjs",
+                "Unexpected Kimi package or entry")
         require(package["version"] == manifest["versions"]["KIMI_CODE_VERSION"], "Kimi version mismatch")
+        package_files = {name for name in names if name.startswith(RESOURCE + "package/") and not name.endswith("/")}
+        require(package_files <= listed, "Unverified files in the Kimi package")
+        require(any(name.startswith(RESOURCE + "package/web-dist/assets/") and name.endswith(".js")
+                    for name in package_files), "Missing Kimi Web assets")
         verify_npm_archive(archive.read(RESOURCE + "npm.tar.gz"))
         return {"file": pathlib.Path(hap).name, "version": app["versionName"], "versionCode": app["versionCode"],
                 "product": product, "debug": app.get("debug", False), "sizeBytes": pathlib.Path(hap).stat().st_size,
                 "sha256": hashlib.sha256(pathlib.Path(hap).read_bytes()).hexdigest(),
-                "runtime": manifest["versions"], "verifiedRuntimeFiles": len(listed), "executableCount": len(binaries)}
+                "binaryLayout": "private-hnp", "runtime": manifest["versions"], "verifiedRuntimeFiles": len(listed), "executableCount": len(binaries)}
 
 
 if __name__ == "__main__":

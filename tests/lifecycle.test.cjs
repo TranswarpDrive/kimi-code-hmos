@@ -43,7 +43,7 @@ function createServer(network = { http: {} }, files = new Map()) {
     '@kit.NetworkKit': network, '@kit.ArkTS': { util: {} },
     'libkimihost.so': { default: host }, './Log': { Log, redactSecrets: text => text, SafeLogLines: class {} },
     './Diagnostics': { logRecentCrashes: noop },
-    './RuntimeInfo': { KIMI_CODE_VERSION: '2.2.0', KIMI_RESFILE_DIR: 'kimicode', NODE_VERSION: '24.21.0' },
+    './RuntimeInfo': { KIMI_BIN_DIR: '/hnp/bin', KIMI_CODE_VERSION: '2.2.0', KIMI_RESFILE_DIR: 'kimicode', NODE_VERSION: '24.21.0' },
     './RuntimeUpdates': { RuntimeUpdates }
   }, { setTimeout: resolve => { timers.push(resolve); return timers.length; } });
   const server = new KimiServer();
@@ -79,6 +79,9 @@ test('detached shell groups are killed and cleared before spawn and after normal
       h.host.spawn = options => {
         assert.equal(files.get(pgidPath), '');
         assert.ok(options.env.includes(`KIMI_HMOS_PGID_FILE=${pgidPath}`));
+        assert.equal(options.file, '/hnp/bin/node.bin');
+        assert.ok(options.env.includes('KIMI_HMOS_NATIVE_DIR=/hnp/bin'));
+        assert.ok(options.env.includes('KIMI_CODE_NO_AUTO_UPDATE=1'));
         return 200;
       };
       h.server.spawnServer(58637, 0);
@@ -336,11 +339,33 @@ test('port selection skips a non-HTTP TCP listener and uses the free port for st
   await starting;
   assert.deepEqual(connected, [58637, 58638]);
   assert.deepEqual(closed, connected);
-  assert.deepEqual(healthChecks, ['http://127.0.0.1:58638/api/v1/healthz']);
+  assert.deepEqual(healthChecks, ['http://127.0.0.1:58638/api/v1/healthz', 'http://127.0.0.1:58638/']);
   assert.equal(h.server.status.phase, h.phases.READY);
   assert.equal(h.server.status.port, 58638);
   assert.equal(h.server.status.url, 'http://127.0.0.1:58638/#token=test-token');
   assert.equal(h.runtime.rollbacks, 0);
+});
+
+test('a healthy API cannot commit a broken Web entry or an empty local service token', async () => {
+  for (const fault of ['web', 'token']) {
+    const files = new Map();
+    const h = createServer({ http: {
+      RequestMethod: { GET: 'GET' },
+      createHttp: () => ({
+        request: async url => ({ responseCode: fault === 'web' && url.endsWith('/') ? 404 : 200 }),
+        destroy: noop
+      })
+    } }, files);
+    delete h.server.launch;
+    h.server.pickPort = async () => 58638;
+    h.server.spawnServer = () => 100;
+    h.runtime.active = { version: '2.12.0', packageRoot: '/updated', updated: true, pending: true };
+    h.server.activeKimiVersion = '2.12.0';
+    files.set('/.kimi-code/server.token', fault === 'token' ? '  ' : 'test-token');
+    await assert.rejects(h.server.launch(0), fault === 'web' ? /HTTP 404/ : /令牌无效/);
+    assert.equal(h.runtime.active.pending, true);
+    assert.equal(h.server.status.url, '');
+  }
 });
 
 test('a stable updated runtime is not rolled back by an unrelated later failure', async () => {

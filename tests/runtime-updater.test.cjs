@@ -283,3 +283,59 @@ test('restore repairs corrupt state without depending on the npm archive', async
   assert.equal(readState(h.root).activeVersion, '');
   assert.deepEqual(snapshot(h.project), h.before);
 });
+
+test('registry advances between check and confirmation: refresh the offer without silently installing it', async t => {
+  const h = harness(t);
+  h.seedActive('2.5.2');
+  h.state.latest = '2.11.0';
+  await h.run('check');
+  h.state.latest = '2.11.1';
+  await assert.rejects(h.run('install', '2.11.0'), /2\.11\.1/);
+  assert.equal(h.state.installs, 0);
+  assert.equal(readState(h.root).activeVersion, '2.5.2');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.root, 'check.json'))).version, '2.11.1');
+});
+
+test('newer HAP is the current version and rollback floor even with an old user-installed version', async t => {
+  const h = harness(t);
+  h.seedActive('2.5.2');
+  h.state.latest = '2.11.0';
+  await h.run('install', '2.11.0');
+  h.options.builtIn = '2.11.1';
+  await assert.rejects(h.run('activate', '2.11.0'), /不高于/);
+  const checked = await h.run('check');
+  assert.equal(checked.updateAvailable, false);
+  assert.equal(checked.currentVersion, '2.11.1');
+  await assert.rejects(h.run('install', '2.11.0'), /不高于/);
+  h.state.latest = '2.12.0';
+  await h.run('install', '2.12.0');
+  await h.run('activate', '2.12.0');
+  assert.equal(readState(h.root).previousVersion, '');
+  assert.equal((await h.run('rollback')).currentVersion, '2.11.1');
+  assert.deepEqual(snapshot(h.project), h.before);
+});
+
+test('single-file CLI accepts web-dist without a worker, rejects missing entry assets before switching', async t => {
+  const h = harness(t);
+  h.state.latest = '2.11.1';
+  h.adapters.npmInstall = async (context, directory) => {
+    writeInstalledPackage(directory, h.state.latest);
+    const root = path.join(directory, 'node_modules', PACKAGE);
+    fs.rmSync(path.join(root, 'dist/search-worker.mjs'));
+    fs.rmSync(path.join(root, 'dist-web'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'web-dist/assets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'web-dist/index.html'),
+      '<script src="/boot.js"></script><script src="/assets/main.js"></script><link href="/assets/main.css">');
+    fs.writeFileSync(path.join(root, 'web-dist/boot.js'), 'boot');
+    fs.writeFileSync(path.join(root, 'web-dist/assets/main.js'), 'app');
+    fs.writeFileSync(path.join(root, 'web-dist/assets/main.css'), 'body {}');
+  };
+  const offer = await h.run('install', '2.11.1');
+  assert.equal(offer.candidateVersion, '2.11.1');
+  const root = path.join(h.root, 'versions/2.11.1/node_modules', PACKAGE);
+  fs.rmSync(path.join(root, 'web-dist/assets/main.js'));
+  await assert.rejects(h.run('activate', '2.11.1'), /main\.js/);
+  assert.equal(readState(h.root).activeVersion, '');
+  fs.writeFileSync(path.join(root, 'web-dist/assets/main.js'), 'app');
+  assert.equal((await h.run('activate', '2.11.1')).pending, true);
+});

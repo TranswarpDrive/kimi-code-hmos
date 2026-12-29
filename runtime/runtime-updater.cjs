@@ -112,10 +112,46 @@ function readReady(context, directory) {
   const marker = readOptionalJson(readyMarker(directory));
   if (!marker || marker.schema !== SCHEMA) return null;
   assertVersion(context.semver, marker.version);
-  if (path.basename(directory) !== marker.version || typeof marker.integrity !== 'string') {
+  if (path.basename(directory) !== marker.version || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(marker.integrity)) {
     throw new Error('候选运行时标记与目录不一致');
   }
   return marker;
+}
+
+// HAP 覆盖安装不会清空沙箱。旧 state.json 只在版本更高且通过校验时才可覆盖随包基线。
+function effectiveState(context) {
+  const state = readState(context.root);
+  if (!state.activeVersion) return defaultState();
+  try {
+    if (context.semver.gt(state.activeVersion, context.builtIn) &&
+        readReady(context, versionDirectory(context, state.activeVersion))) return state;
+  } catch { /* 无效标记与 ArkTS 启动时一样回退到随包版本 */ }
+  return defaultState();
+}
+
+function requireFile(root, relative) {
+  const file = path.join(root, relative);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size === 0) throw new Error(`Kimi Code 包缺少 ${relative}`);
+}
+
+// 2.11 的会话索引在主程序内，前端入口由 web-dist 提供。
+// 保留对旧归档的结构检查，不能把缺少整个前端的包当作可用 CLI。
+function validateWeb(root) {
+  if (!fs.existsSync(path.join(root, 'web-dist'))) {
+    requireFile(root, 'dist/search-worker.mjs');
+    requireFile(root, 'dist-web/index.html');
+    return;
+  }
+  requireFile(root, 'web-dist/index.html');
+  requireFile(root, 'web-dist/boot.js');
+  const index = fs.readFileSync(path.join(root, 'web-dist/index.html'), 'utf8');
+  const assets = [...index.matchAll(/(?:src|href)=["']\/(assets\/[\w./-]+)["']/g)].map(match => match[1]);
+  if (!assets.some(name => name.endsWith('.js'))) throw new Error('Kimi Code 网页缺少脚本入口');
+  for (const asset of assets) {
+    if (asset.split('/').includes('..')) throw new Error('Kimi Code 网页资源路径无效');
+    requireFile(root, 'web-dist/' + asset);
+  }
 }
 
 function validatePackage(context, directory, metadata) {
@@ -130,16 +166,9 @@ function validatePackage(context, directory, metadata) {
     !context.semver.satisfies(process.versions.node, pkg.engines.node)) {
     throw new Error(`该版本不支持当前 Node ${process.versions.node}`);
   }
-  for (const relative of ['dist/main.mjs', 'dist/search-worker.mjs', 'dist-web/index.html', 'LICENSE']) {
-    const file = path.join(root, relative);
-    let valid = false;
-    try {
-      valid = fs.lstatSync(file).isFile();
-    } catch (error) {
-      valid = false;
-    }
-    if (!valid) throw new Error(`Kimi Code 包缺少 ${relative}`);
-  }
+  requireFile(root, 'dist/main.mjs');
+  requireFile(root, 'LICENSE');
+  validateWeb(root);
   const lock = readJson(path.join(directory, 'package-lock.json'));
   const locked = lock.packages && lock.packages[`node_modules/${PACKAGE}`];
   if (!locked || locked.version !== metadata.version || locked.resolved !== officialTarball(metadata.version) ||
@@ -155,6 +184,7 @@ function fetchJson(url) {
       headers: {
         Accept: 'application/json',
         'Accept-Encoding': 'identity',
+        'Cache-Control': 'no-cache',
         'User-Agent': 'kimi-code-hmos-updater/1'
       },
       timeout: REQUEST_TIMEOUT_MS
@@ -216,7 +246,7 @@ function readDisplayJson(file) {
 }
 
 function result(context, command, message, extra = {}) {
-  const state = readState(context.root);
+  const state = command === 'restore' ? defaultState() : effectiveState(context);
   const check = readDisplayJson(path.join(context.root, 'check.json'));
   const candidate = readDisplayJson(path.join(context.root, 'candidate.json'));
   return {
@@ -244,6 +274,8 @@ function childEnvironment(context, home) {
     NODE_ENV: 'production',
     UV_USE_IO_URING: '0',
     KIMI_HMOS_DEBUG: '0',
+    KIMI_CODE_NO_AUTO_UPDATE: '1',
+    KIMI_DISABLE_TELEMETRY: '1',
     NPM_CONFIG_REGISTRY: REGISTRY,
     NPM_CONFIG_USERCONFIG: context.npmrc,
     NPM_CONFIG_GLOBALCONFIG: `${context.npmrc}.global`,
@@ -330,10 +362,7 @@ function pruneVersions(context, candidateVersion) {
   fsyncDirectory(directory);
 }
 
-async function checkForUpdates(context) {
-  const metadata = await latestMetadata(context);
-  const state = readState(context.root);
-  const current = state.activeVersion || context.builtIn;
+function saveCheck(context, metadata, current) {
   const available = context.semver.gt(metadata.version, current);
   atomicWriteJson(path.join(context.root, 'check.json'), {
     schema: SCHEMA,
@@ -342,6 +371,13 @@ async function checkForUpdates(context) {
     checkedAt: new Date().toISOString(),
     updateAvailable: available
   });
+  return available;
+}
+
+async function checkForUpdates(context) {
+  const metadata = await latestMetadata(context);
+  const state = effectiveState(context);
+  const available = saveCheck(context, metadata, state.activeVersion || context.builtIn);
   return result(context, 'check', available ? `发现官方新版本 ${metadata.version}` : '当前已是最新版本', {
     latestVersion: metadata.version,
     updateAvailable: available
@@ -351,9 +387,11 @@ async function checkForUpdates(context) {
 async function installUpdate(context, requestedVersion) {
   const version = assertVersion(context.semver, requestedVersion);
   const metadata = await latestMetadata(context);
-  if (metadata.version !== version) throw new Error('官方最新版本已变化，请重新检查更新');
-  const state = readState(context.root);
+  const state = effectiveState(context);
   const current = state.activeVersion || context.builtIn;
+  // 下载前必须再次核对。发布新版本时刷新界面，不能按缓存版本无限重试或静默改装另一个版本。
+  saveCheck(context, metadata, current);
+  if (metadata.version !== version) throw new Error(`官方最新版本已变为 ${metadata.version}，已刷新版本信息，请重新确认。`);
   if (!context.semver.gt(version, current)) throw new Error('目标版本不高于当前版本，已停止安装');
 
   const finalDirectory = versionDirectory(context, version);
@@ -416,6 +454,10 @@ function activateUpdate(context, requestedVersion) {
     throw new Error('没有可激活的已校验版本');
   }
   assertVersion(context.semver, candidate.version);
+  const state = effectiveState(context);
+  if (!context.semver.gt(candidate.version, state.activeVersion || context.builtIn)) {
+    throw new Error('候选版本不高于当前版本，请重新检查更新');
+  }
   const metadata = {
     version: candidate.version,
     integrity: candidate.integrity
@@ -425,11 +467,6 @@ function activateUpdate(context, requestedVersion) {
   if (!ready || ready.integrity !== candidate.integrity) throw new Error('候选运行时标记或完整性值无效');
   validatePackage(context, directory, metadata);
 
-  const state = readState(context.root);
-  if (state.activeVersion === candidate.version) {
-    removeCandidate(context);
-    return result(context, 'activate', `Kimi Code ${candidate.version} 已在运行`, { updateAvailable: false });
-  }
   writeState(context, {
     schema: SCHEMA,
     activeVersion: candidate.version,
@@ -462,7 +499,7 @@ function restoreRuntime(context, command, usePrevious) {
   if (restored) {
     try {
       const ready = readReady(context, versionDirectory(context, restored));
-      if (!ready) restored = '';
+      if (!ready || !context.semver.gt(restored, context.builtIn)) restored = '';
     } catch (error) {
       restored = '';
     }

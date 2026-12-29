@@ -498,7 +498,7 @@ napi_value Kill(napi_env env, napi_callback_info info)
 }
 
 // nativeLibDir(): string —— 本 so 所在目录。compressNativeLibs=true 时 libs 会解压成真实文件，
-// executableBinaryPaths 声明的 node 也在这里。
+// 此目录只用于加载共享库。Node 等可执行程序由系统安装在私有 HNP 目录。
 napi_value NativeLibDir(napi_env env, napi_callback_info info)
 {
     (void)info;

@@ -6,7 +6,7 @@ import { util } from '@kit.ArkTS';
 import kimihost from 'libkimihost.so';
 import { logRecentCrashes } from './Diagnostics';
 import { Log, redactSecrets, SafeLogLines } from './Log';
-import { KIMI_CODE_VERSION, KIMI_RESFILE_DIR, NODE_VERSION } from './RuntimeInfo';
+import { KIMI_BIN_DIR, KIMI_CODE_VERSION, KIMI_RESFILE_DIR, NODE_VERSION } from './RuntimeInfo';
 import { RuntimeUpdates } from './RuntimeUpdates';
 
 export enum ServerPhase {
@@ -144,7 +144,7 @@ export class KimiServer {
   private forwardInode: string = '';
   private forwardLines: SafeLogLines = new SafeLogLines();
   private forwardTimer: number = -1;
-  /** 解压后的原生库目录：node（executableBinaryPaths）、libc++_shared.so、libkimicompat.so */
+  /** 解压后的原生库目录：libc++_shared.so、libkimicompat.so 和 Python 扩展 */
   private libDir: string = '';
   /** 只读随包资源；更新只替换其中的 Kimi JavaScript 包路径 */
   private kimiRoot: string = '';
@@ -258,7 +258,7 @@ export class KimiServer {
   }
 
   get nodePath(): string {
-    return `${this.libDir}/node.bin`;
+    return `${KIMI_BIN_DIR}/node.bin`;
   }
 
   /** 默认工作目录：优先用户选择，其次“文档”，最后回退到应用沙箱 */
@@ -438,6 +438,11 @@ export class KimiServer {
     if (this.status.pid !== pid || !kimihost.isAlive(pid)) {
       throw new Error(`Kimi Code 服务启动失败（${this.describeLastExit()}），详见日志。`);
     }
+    // 在提交候选版本前确认 ArkWeb 所需的服务令牌可读，防止只通过 healthz 就永久切换。
+    const token = readText(`${this.homeDir}/.kimi-code/server.token`);
+    if (token === '' || /[\s&#]/.test(token)) {
+      throw new Error('Kimi Code 本地服务令牌无效，无法打开网页。');
+    }
     const active = this.runtimeUpdates.activeRuntime();
     if (active.updated && active.pending && active.version === this.activeKimiVersion) {
       await this.runtimeUpdates.commit();
@@ -448,7 +453,6 @@ export class KimiServer {
     if (this.status.pid !== pid || !kimihost.isAlive(pid)) {
       throw new Error(`Kimi Code 服务启动失败（${this.describeLastExit()}），详见日志。`);
     }
-    const token = readText(`${this.homeDir}/.kimi-code/server.token`);
     this.status.url = `http://127.0.0.1:${port}/#token=${token}`;
     this.update(ServerPhase.READY, `已就绪（Kimi Code ${this.activeKimiVersion}，pid ${pid}）`);
   }
@@ -636,10 +640,8 @@ export class KimiServer {
       this.nodePath,
       `${this.libDir}/libkimicompat.so`,
       `${this.kimiRoot}/package/dist/main.mjs`,
-      `${this.kimiRoot}/package/dist/search-worker.mjs`,
+      `${this.kimiRoot}/package/web-dist/index.html`,
       `${this.packageRoot}/dist/main.mjs`,
-      `${this.packageRoot}/dist/search-worker.mjs`,
-      `${this.packageRoot}/dist-web/index.html`,
       `${this.kimiRoot}/runtime/ohos-preload.cjs`,
       `${this.kimiRoot}/runtime/runtime-updater.cjs`,
       `${this.kimiRoot}/npm.tar.gz`,
@@ -650,10 +652,16 @@ export class KimiServer {
       `${this.kimiRoot}/bin/rg`,
       `${this.kimiRoot}/runtime/process-worker.cjs`,
       `${this.kimiRoot}/runtime/worker-child.cjs`,
-      `${this.libDir}/python3.bin`,
-      `${this.libDir}/git.bin`,
-      `${this.libDir}/rg.bin`
+      `${KIMI_BIN_DIR}/python3.bin`,
+      `${KIMI_BIN_DIR}/git.bin`,
+      `${KIMI_BIN_DIR}/rg.bin`
     ];
+    // 与 runtime-updater.cjs 的安装校验保持一致。旧布局才使用独立搜索入口。
+    if (pathExists(`${this.packageRoot}/web-dist`)) {
+      required.push(`${this.packageRoot}/web-dist/index.html`, `${this.packageRoot}/web-dist/boot.js`);
+    } else {
+      required.push(`${this.packageRoot}/dist-web/index.html`, `${this.packageRoot}/dist/search-worker.mjs`);
+    }
     for (const path of required) {
       if (!pathExists(path)) {
         throw new Error(`内置运行时缺失：${path}\n请确认安装包完整，并尝试覆盖安装。`);
@@ -696,14 +704,14 @@ export class KimiServer {
       `XDG_CACHE_HOME=${ctx.cacheDir}`,
       `PATH=${path}`,
       `GIT_EXEC_PATH=${commandDir}`,
-      `KIMI_HMOS_NATIVE_DIR=${this.libDir}`,
+      `KIMI_HMOS_NATIVE_DIR=${KIMI_BIN_DIR}`,
       `KIMI_HMOS_PGID_FILE=${this.pgidPath}`,
       `GIT_TEMPLATE_DIR=${this.kimiRoot}/git/share/git-core/templates`,
       `PYTHONHOME=${this.kimiRoot}/python`,
       `PYTHONPATH=${this.libDir}:${this.kimiRoot}/python/lib/python3.14:${this.kimiRoot}/python/lib/python3.14/site-packages`,
       `PYTHONPYCACHEPREFIX=${ctx.cacheDir}/python-pycache`,
       `TERMINFO=${this.kimiRoot}/python/share/terminfo`,
-      // node 没有 RUNPATH，libc++_shared.so 与它同在解压后的 libs 目录
+      // 私有 HNP 中的 Node、Python 等程序依赖 HAP 解压的共享库
       `LD_LIBRARY_PATH=${this.libDir}`,
       `LD_PRELOAD=${this.libDir}/libkimicompat.so`,
       // libuv 会探测 io_uring_setup，应用沙箱的 seccomp 会拦截
@@ -713,6 +721,8 @@ export class KimiServer {
       'NO_COLOR=1',
       'NODE_ENV=production',
       'KIMI_HMOS_SHELL=1',
+      // 由外壳管理官方 npm 包，禁止 CLI 在只读安装目录另行发起原生自更新。
+      'KIMI_CODE_NO_AUTO_UPDATE=1',
       `KIMI_HMOS_DEBUG=${this.debug ? '1' : '0'}`,
       'KIMI_HMOS_SEARCH_WORKER_MODE=process'
     ];
@@ -776,7 +786,8 @@ export class KimiServer {
 
   private async waitReady(port: number, pid: number, seq: number): Promise<void> {
     const deadline = Date.now() + READY_TIMEOUT_MS;
-    const healthz = `http://127.0.0.1:${port}/api/v1/healthz`;
+    const origin = `http://127.0.0.1:${port}`;
+    const healthz = `${origin}/api/v1/healthz`;
     const tokenPath = `${this.homeDir}/.kimi-code/server.token`;
     while (Date.now() < deadline) {
       if (seq !== this.startSeq) {
@@ -786,7 +797,13 @@ export class KimiServer {
         throw new Error(`Kimi Code 服务启动失败（${this.describeLastExit()}），详见日志。`);
       }
       if ((await httpStatus(healthz, 1500)) === 200 && pathExists(tokenPath)) {
-        return;
+        const web = await httpStatus(`${origin}/`, 3000);
+        if (web === 200) {
+          return;
+        }
+        if (web >= 400) {
+          throw new Error(`Kimi Code 服务已启动，但网页入口不可用（HTTP ${web}）。`);
+        }
       }
       await sleep(READY_POLL_MS);
     }

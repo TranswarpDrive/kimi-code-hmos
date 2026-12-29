@@ -110,39 +110,10 @@
         }
       }
     ],
-    // 解压模式：libs 安装时解压成真实文件（executableBinaryPaths 的前提）
+    // 共享库由 HAP 解压。命令行程序交给系统按私有 HNP 安装并独立授权。
     "compressNativeLibs": true,
-    // 2in1「应用程序包集成 bin 文件」（API 24+）。bin 的权限写在它自己的 ELF .permission 节里：
-    // 所有随包 bin 声明 INHERIT_PARENT_PERMISSION，被本应用拉起时继承 JIT、联网等 system_grant 权限。
-    // .bin 后缀避免旧版 C++ 重签工具漏签；标准命令名通过 resfile/bin 中的只读脚本调用。
-    "executableBinaryPaths": [
-      {
-        "path": "libs/arm64-v8a/node.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/python3.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/rg.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git-upload-pack.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git-receive-pack.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git-upload-archive.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git-shell.bin"
-      },
-      {
-        "path": "libs/arm64-v8a/git-remote-https.bin"
-      }
+    "hnpPackages": [
+      { "package": "kimiruntime.hnp", "type": "private", "independentSign": true }
     ]
   }
 }

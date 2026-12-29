@@ -12,6 +12,12 @@ import { BRIDGE_METHODS, BRIDGE_NAME, bridgePermission, documentStartScript, Kim
 
 const LOG_TAIL_BYTES: number = 6000;
 
+enum VersionField {
+  BUNDLED = '随包版本',
+  CURRENT = '当前运行',
+  LATEST = '官方最新'
+}
+
 interface ShellInfo {
   shell: string;
   kimi: string;
@@ -345,7 +351,7 @@ struct Index {
       }
     };
     const options: AlertDialogParamWithButtons = {
-      title: restore ? '恢复随包版本？' : '下载并更新？',
+      title: restore ? '恢复随包版本？' : `更新到 Kimi Code ${this.updateLatest}？`,
       message: restore ?
         '恢复随包版本并重启 Kimi 服务。项目文件、登录状态和已有会话不会被清除。' :
         '下载完成后将激活新版并重启 Kimi 服务。请先保存或完成正在执行的任务；项目文件、登录状态、已有会话和目录授权不会被清除。',
@@ -686,13 +692,15 @@ struct Index {
   }
 
   @Builder
-  VersionRow(label: string, version: string) {
+  VersionRow(field: VersionField) {
     Row() {
-      Text(label)
+      Text(field)
         .width(72)
         .fontSize(13)
         .fontColor($r('sys.color.font_secondary'))
-      Text(version)
+      // @Builder 的普通字符串参数是快照。在 Text 内读取状态，检查和重启后立即刷新。
+      Text(field === VersionField.BUNDLED ? KIMI_CODE_VERSION :
+        (field === VersionField.CURRENT ? this.kimiVersion : (this.updateLatest === '' ? '尚未检查' : this.updateLatest)))
         .fontSize(13)
         .fontColor($r('sys.color.font_primary'))
         .copyOption(CopyOptions.LocalDevice)
@@ -715,6 +723,12 @@ struct Index {
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
             .layoutWeight(1)
+          if (this.updateAvailable) {
+            Button('重新检查')
+              .shellButton(false, true)
+              .enabled(this.serviceActionsEnabled())
+              .onClick(() => this.checkUpdates())
+          }
           Button() {
             SymbolGlyph($r('sys.symbol.xmark'))
               .fontSize(16)
@@ -728,11 +742,11 @@ struct Index {
         }
         .width('100%')
         Column({ space: 8 }) {
-          this.VersionRow('随包版本', KIMI_CODE_VERSION)
-          this.VersionRow('当前运行', this.kimiVersion)
-          this.VersionRow('官方最新', this.updateLatest === '' ? '尚未检查' : this.updateLatest)
+          this.VersionRow(VersionField.BUNDLED)
+          this.VersionRow(VersionField.CURRENT)
+          this.VersionRow(VersionField.LATEST)
         }
-        Text('CLI 与 WebUI 来自同一个官方 npm 包。下载和校验期间当前服务继续运行；此功能不更新 HAP 外壳或 Node。')
+        Text('从官方 npm 同步更新 CLI 和网页界面。下载和校验期间服务继续运行。外壳和 Node 需通过 HAP 升级。')
           .fontSize(12)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')

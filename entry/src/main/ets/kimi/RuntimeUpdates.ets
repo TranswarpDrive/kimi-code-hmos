@@ -3,7 +3,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import kimihost from 'libkimihost.so';
 import { Log, redactSecrets } from './Log';
-import { KIMI_CODE_VERSION, KIMI_RESFILE_DIR } from './RuntimeInfo';
+import { KIMI_BIN_DIR, KIMI_CODE_VERSION, KIMI_RESFILE_DIR } from './RuntimeInfo';
 
 export enum UpdatePhase {
   IDLE = 'idle',
@@ -89,7 +89,47 @@ function ensureDir(path: string): void {
 }
 
 function safeVersion(version: string): boolean {
-  return version.length <= 80 && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version);
+  return typeof version === 'string' && version.length <= 80 &&
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version);
+}
+
+// 冷启动先选运行时，不能依赖 npm 已解压。比较版本的数字段，忽略构建元数据。
+// 安装及激活时由更新进程再按 npm semver 独立校验。
+function newerVersion(version: string, baseline: string): boolean {
+  if (!safeVersion(version) || !safeVersion(baseline)) {
+    return false;
+  }
+  const left = version.split('+')[0];
+  const right = baseline.split('+')[0];
+  const a = left.split('-')[0].split('.');
+  const b = right.split('-')[0].split('.');
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) {
+      return a[i].length === b[i].length ? a[i] > b[i] : a[i].length > b[i].length;
+    }
+  }
+  const leftDash = left.indexOf('-');
+  const rightDash = right.indexOf('-');
+  if (leftDash < 0 || rightDash < 0) {
+    return leftDash < 0 && rightDash >= 0;
+  }
+  const preA = left.substring(leftDash + 1).split('.');
+  const preB = right.substring(rightDash + 1).split('.');
+  for (let i = 0; i < Math.min(preA.length, preB.length); i++) {
+    if (preA[i] === preB[i]) {
+      continue;
+    }
+    const numericA = /^\d+$/.test(preA[i]);
+    const numericB = /^\d+$/.test(preB[i]);
+    if (numericA !== numericB) {
+      return numericB;
+    }
+    if (numericA && preA[i].length !== preB[i].length) {
+      return preA[i].length > preB[i].length;
+    }
+    return preA[i] > preB[i];
+  }
+  return preA.length > preB.length;
 }
 
 export class RuntimeUpdates {
@@ -128,7 +168,7 @@ export class RuntimeUpdates {
     this.tarModule = `${resource}/npm-extract/node_modules/tar`;
     this.commandDir = `${resource}/bin`;
     this.libDir = kimihost.nativeLibDir();
-    this.nodeBinary = `${this.libDir}/node.bin`;
+    this.nodeBinary = `${KIMI_BIN_DIR}/node.bin`;
     this.refreshFromDisk();
   }
 
@@ -175,8 +215,7 @@ export class RuntimeUpdates {
   activeRuntime(): ActiveRuntime {
     const active = new ActiveRuntime();
     const state = this.state();
-    active.pending = state.pending;
-    if (!safeVersion(state.activeVersion)) {
+    if (!newerVersion(state.activeVersion, KIMI_CODE_VERSION)) {
       return active;
     }
     const directory = `${this.root}/versions/${state.activeVersion}`;
@@ -188,6 +227,7 @@ export class RuntimeUpdates {
       return active;
     }
     active.version = state.activeVersion;
+    active.pending = state.pending;
     active.packageRoot = `${directory}/node_modules/@moonshot-ai/kimi-code`;
     active.updated = true;
     return active;
@@ -201,29 +241,22 @@ export class RuntimeUpdates {
     const active = this.activeRuntime();
     const check = this.readJson(`${this.root}/check.json`) as CheckData | null;
     const candidate = this.readJson(`${this.root}/candidate.json`) as CandidateData | null;
-    const result = this.readJson(this.resultPath) as UpdateResultData | null;
     const next = new UpdateStatus();
     next.currentVersion = active.version;
     next.activeVersion = active.updated ? active.version : '';
     next.pending = active.pending;
-    if (check !== null && safeVersion(check.version)) {
+    // 旧 HAP 留下的 result.json 只属于那一次命令，不能覆盖目前版本与新版检查结果。
+    if (check !== null && check.schema === 1 && safeVersion(check.version) &&
+      (check.version === active.version || newerVersion(check.version, active.version))) {
       next.latestVersion = check.version;
-      next.updateAvailable = check.updateAvailable === true && check.version !== active.version;
+      next.updateAvailable = newerVersion(check.version, active.version);
     }
-    if (candidate !== null && safeVersion(candidate.version)) {
+    if (candidate !== null && candidate.schema === 1 && newerVersion(candidate.version, active.version) &&
+      /^sha512-[A-Za-z0-9+/]{86}==$/.test(candidate.integrity)) {
       next.candidateVersion = candidate.version;
       next.updateAvailable = true;
     }
-    if (result !== null && result.ok) {
-      if (typeof result.latestVersion === 'string') {
-        next.latestVersion = result.latestVersion;
-      }
-      if (typeof result.candidateVersion === 'string') {
-        next.candidateVersion = result.candidateVersion;
-      }
-      next.updateAvailable = result.updateAvailable === true || next.candidateVersion !== '';
-      next.message = result.message;
-    } else if (next.candidateVersion !== '') {
+    if (next.candidateVersion !== '') {
       next.message = `Kimi Code ${next.candidateVersion} 已下载，重启后生效`;
     } else if (active.updated) {
       next.message = `正在使用官方更新版 ${active.version}`;
@@ -268,7 +301,7 @@ export class RuntimeUpdates {
       `TMPDIR=${this.root}/tmp`,
       `XDG_CACHE_HOME=${this.root}/xdg-cache`,
       `PATH=${this.commandDir}:/system/bin:/bin`,
-      `KIMI_HMOS_NATIVE_DIR=${this.libDir}`,
+      `KIMI_HMOS_NATIVE_DIR=${KIMI_BIN_DIR}`,
       `LD_LIBRARY_PATH=${this.libDir}`,
       `LD_PRELOAD=${this.libDir}/libkimicompat.so`,
       'UV_USE_IO_URING=0',
@@ -348,7 +381,6 @@ export class RuntimeUpdates {
     this.status.phase = UpdatePhase.IDLE;
     if (code === 0 && result !== null && result.ok && result.command === command) {
       this.status.message = result.message;
-      this.status.updateAvailable = result.updateAvailable === true || this.status.candidateVersion !== '';
       Log.info(`runtime update ${command}: ${result.message}`);
       this.emit();
       resolve();

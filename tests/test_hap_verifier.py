@@ -1,5 +1,6 @@
 """发布包校验的反例：危险路径、重复条目、签名材料和损坏内容必须被拒绝。"""
 import io
+import json
 import pathlib
 import runpy
 import tarfile
@@ -11,9 +12,64 @@ import zipfile
 VERIFIER = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] / "scripts/verify-hap.py"))
 VERIFY = VERIFIER["verify"]
 VERIFY_NPM_ARCHIVE = VERIFIER["verify_npm_archive"]
+VERIFY_HNP = VERIFIER["verify_hnp"]
+REQUIRE_UNSIGNED = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] /
+                                      "scripts/prepare-release.py"))["require_unsigned"]
 
 
 class ArchiveRejectionTests(unittest.TestCase):
+    def test_public_release_rejects_renamed_signed_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hap = pathlib.Path(directory) / "demo-release-unsigned.hap"
+            with zipfile.ZipFile(hap, "w") as archive:
+                archive.writestr("module.json", "{}")
+            REQUIRE_UNSIGNED(hap)
+            original = hap.read_bytes()
+            with zipfile.ZipFile(hap) as archive:
+                offset = archive.start_dir
+            hap.write_bytes(original[:offset] + b"sign block" + original[offset:])
+            # ZIP 拼接前缀会平移解析后的偏移量；同步修正 EOCD 中中央目录的位置。
+            content = bytearray(hap.read_bytes())
+            content[-6:-2] = (offset + len(b"sign block")).to_bytes(4, "little")
+            hap.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "signing block"):
+                REQUIRE_UNSIGNED(hap)
+            hap.write_bytes(original)
+            with zipfile.ZipFile(hap, "a") as archive:
+                archive.writestr(".pages.info", b"sdk metadata")
+            with self.assertRaisesRegex(ValueError, "Signed"):
+                REQUIRE_UNSIGNED(hap)
+
+    def private_hnp(self, version="0.5.0", mode=0o100755, extra=None):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as package:
+            package.writestr("kimiruntime/hnp.json", json.dumps({
+                "type": "hnp-config", "name": "kimiruntime", "version": version, "install": {"links": []}
+            }))
+            for command in VERIFIER["COMMANDS"]:
+                info = zipfile.ZipInfo(f"kimiruntime/bin/{command}.bin")
+                info.external_attr = mode << 16
+                package.writestr(info, b"not an ELF")
+            if extra:
+                package.writestr(extra, b"unexpected")
+        return data.getvalue()
+
+    def test_private_package_rejects_missing_permissions_invalid_binaries_and_mismatched_versions(self):
+        for args, message in [
+            ({"mode": 0o100644}, "not executable"), ({"mode": 0o120777}, "Unsupported HNP"),
+            ({"version": "0.4.2"}, "HNP name, version"), ({}, "ELF64"),
+            ({"extra": "../other"}, "Unexpected HNP files"),
+            ({"extra": "kimiruntime/bin/unlisted.bin"}, "Unexpected HNP files")
+        ]:
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, message):
+                VERIFY_HNP(self.private_hnp(**args), "0.5.0", set())
+
+    def test_private_package_rejects_duplicate_entries(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with self.assertRaisesRegex(ValueError, "Duplicate HNP"):
+                VERIFY_HNP(self.private_hnp(extra="kimiruntime/bin/node.bin"), "0.5.0", set())
+
     def reject(self, entries, expected, content="test content"):
         with tempfile.TemporaryDirectory() as directory:
             archive = pathlib.Path(directory) / "test.hap"

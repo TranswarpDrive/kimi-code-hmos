@@ -14,7 +14,22 @@ import struct
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+def require_unsigned(hap):
+    # 文件名不足以判断签名状态。只接受构建脚本直接生成的普通 ZIP 布局，
+    # 拒绝被改名的自用包以及末尾文件和中央目录之间的 HAP 签名块。
+    with zipfile.ZipFile(hap) as archive, open(hap, "rb") as stream:
+        if ".pages.info" in archive.namelist() or not archive.infolist():
+            raise ValueError("Signed or empty HAP cannot be published")
+        last = max(archive.infolist(), key=lambda item: item.header_offset)
+        stream.seek(last.header_offset + 26)
+        name_size, extra_size = struct.unpack("<HH", stream.read(4))
+        payload_end = last.header_offset + 30 + name_size + extra_size + last.compress_size
+        if payload_end != archive.start_dir:
+            raise ValueError("HAP has a signing block or unexpected trailing data")
+
+
 def prepare(hap):
+    require_unsigned(hap)
     verifier = runpy.run_path(str(ROOT / "scripts/verify-hap.py"))
     info = verifier["verify"](hap, release=True)
     expected = json.loads((ROOT / "AppScope/app.json5").read_text())["app"]

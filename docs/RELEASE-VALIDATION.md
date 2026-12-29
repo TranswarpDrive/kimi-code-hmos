@@ -1,27 +1,35 @@
-# 0.4.1 验证记录
+# 0.5.0 验证记录
 
-验证日期：2026-11-13。本版只增加剪贴板读取权限 `READ_PASTEBOARD`，让 Ctrl+V 能粘贴其他应用复制的图片和文字；其余代码与 0.4.0 相同，随包 Kimi Code 仍为 2.2.0。
+2026-12-29 · HarmonyOS PC / 2in1 · MOR-M1 · HarmonyOS 7.0.0.136（API 26）· HoKit 桌面版 1.8.7 通过 USB 投屏
 
-## 本次通过
+## 结论
 
-| 项目 | 方法与结果 |
+在一台已有安装的鸿蒙 PC 上，使用原开发者签名覆盖升级成功。最终设备报告 `0.5.0 / 1004000`、`debug=false`。从“运行时更新”重新检查后，随包版本、当前运行和官方最新均为 **2.11.1**。公开附件为未签名 HAP。由于未验证全新安装、另一台设备或第三方重签，本版仍为 Pre-release。
+
+## 复现与真机验收
+
+| 检查 | 观察结果 |
 | --- | --- |
-| 自动化回归 | `npm run check` 通过；45 项 Node/ArkTS 测试与 7 项 Python 包校验测试全部通过，真实上游搜索测试无跳过 |
-| 构建与 HAP 结构 | macOS Apple Silicon + DevEco CLT 26，`scripts/build.sh release` 编译及 signed/unsigned HAP 校验通过；版本 0.4.1 / 1003001、API 26 / 2in1；校验确认包内声明 `READ_PASTEBOARD` |
-| 重签与覆盖安装 | 重新生成的调试 Profile 含 `READ_PASTEBOARD` ACL，appIdentifier 不变；MOR-M1（HarmonyOS 7 / API 26）用新签名覆盖安装成功，登录、会话与工作目录保留 |
-| 权限授予 | 首次启动随目录权限一起弹出授权；`atm dump` 确认已授予 |
-| 跨应用粘贴图片 | 在系统图片查看器复制 PNG（剪贴板为 `text/uri`，来源为其他应用），在 Kimi 输入框粘贴：页面 paste 事件收到一个 `image/png` 文件，上游 Web 将其加为图片附件 |
-| 权限对照 | 撤销 `READ_PASTEBOARD` 后重复同一粘贴，clipboardData 为空、剪贴板服务记录 permission denied；恢复授权后再次正常 |
+| 0.4.2 升级前 | 随包 2.2.0、实际运行 2.5.2。旧缓存指向 2.11.0，官方 npm 已更新为 2.11.1。点击下载出现“请重新检查更新”，窗口只给出再次下载。 |
+| 官方包结构 | 2.11.1 要求 Node ≥ 24.15，网页使用 `web-dist`，没有独立的 `dist/search-worker.mjs`。原安装器和启动检查要求旧目录及搜索脚本。新版本改用真实 Web 服务测试会话查询。 |
+| 程序启动 | 使用原布局覆盖安装的本地测试版从 `libs/arm64/node.bin` 启动时连续报告 `errno 13`。新旧 Node 文件摘要及执行位相同。改用独立授权的私有 HNP 后，原证书、原权限下启动成功。 |
+| 应用内更新 | 在内置 2.11.0 的本地测试包中，通过 HoKit 操作检查、下载、校验、激活 2.11.1 和首次启动。再覆盖安装一个随包 2.11.0 的测试包，仍保留较新的 2.11.1。手动恢复 2.11.0、重新检查、再次启用 2.11.1，版本行在同一窗口即时刷新。 |
+| 命令执行 | 本地验收包在应用沙箱的空临时目录运行官方 CLI，由回环地址的模拟模型返回固定 Bash 调用。三次命令均成功，Node 24.21.0、Git 2.55.0、Python 3.14.6、ripgrep 13.0.0 可运行，Python 可加载 SQLite 3.51.2 和 OpenSSL 3.6.4，rg 找到指定文本。未使用真实云端模型。 |
+| 最终 0.5.0 | 原证书覆盖安装后使用内置 2.11.1。安装启动及两次完全停止再启动均产生独立的应用和 CLI 进程。三次 `/api/v1/healthz`、`/` 均返回 HTTP 200。通过临时 HDC 转发逐次比对 `boot.js` 和首页 JS、CSS，与官方归档一致。测试后已移除转发。 |
+| 最终界面 | HoKit 中可打开已有会话、新会话和运行时更新窗口。中文关键词能筛选出对应的历史测试会话。在线检查显示“当前已是最新版本”。 |
 
-粘贴通过 DevTools 向页面发送浏览器自身的粘贴命令（与实体键盘 Ctrl+V 走同一条剪贴板读取路径）完成；uitest 与 HoKit 投屏的组合键无法送达 ArkWeb，未用实体键盘逐键复测。验证用的 Web 调试开关不在发布包中。
+## 构建与发布检查
+
+- macOS Apple Silicon、DevEco CLT 26。执行 `npm run check`、`KIMI_REQUIRE_UPSTREAM=1 npm test`、`scripts/build.sh release`，ArkTS 与 C++ 编译通过。最终回归 53 项 Node/ArkTS 测试及 10 项 Python 测试全部通过，无跳过。
+- 官方 [CLI 2.11.1](https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.11.1) 与 npm 的 latest 一致，归档通过锁定的 SHA-512 校验。CLI、网页、包元数据与许可证共 789 个文件逐一匹配。
+- 自用签名与分发未签名 HAP 均通过结构检查。清单覆盖 1,003 个运行时文件，私有 HNP 内 9 个可执行程序均为 ARM64，包含所需权限节。签名包额外包含 SDK 的 `.pages.info`，其余 4,942 个条目的文件内容与未签名包一致。SDK `verify-app` 和 `verify-profile` 通过。
+- 已确认分发包不带验收探针、自用签名或设备 Profile。整理脚本同时拒绝改名后的自用签名包。未签名 HAP 为 110,478,388 字节，SHA-256 为 `2e24ff9d736c9965472bebe827393da42c3afa68dd30858428af465094fb6fc8`。
 
 ## 未覆盖与限制
 
-- 截图工具、浏览器“复制图片”等其他图片来源未逐一测试；只验证了图片查看器复制和本应用写入的位图。
-- 拒绝剪贴板权限后应用仍可用，但跨应用粘贴为空；需要到系统设置里重新开启。
-- 重签时 Profile 必须包含 `READ_PASTEBOARD` ACL，否则安装失败；HoKit 一般自动带上，小白调试助手需在 ACL 设置页勾选。本次只验证了 devecocli 生成的调试 Profile。
-- 只使用一台 MOR-M1；其他设备、全新安装与长时间运行未覆盖。其余功能沿用 [0.4.0 验证记录](RELEASE-VALIDATION-0.4.0.md)。
+- 检查前后账号均显示未登录。本次没有验证 OAuth 授权、真实云端对话、配额或账号续期。模拟响应仅用于驱动官方 CLI 真实执行命令。
+- HoKit 仅用于投屏操作。自用包由 SDK 签名并通过 HDC 覆盖安装。其他账号、设备及 HoKit / 小白调试助手的不同重签版本尚未逐一验证。重签工具必须支持私有 HNP 内的 ELF 代码签名。
+- 本次未重复验收实体键盘跨应用图片粘贴、工作目录授权变更、文件上传下载及长时间驻留。原有键盘修复的实测范围见 [0.4.2](RELEASE-VALIDATION-0.4.2.md)。网页交互式终端仍受系统沙箱限制。
+- 首次启动失败回滚由自动化测试覆盖。未在用户设备上故意损坏数据或模拟断电。此次设备经过本地测试构建，未单独验证从每个公开旧版直接升级。
 
-继续以 **Pre-release** 发布。
-
-[0.4.0](RELEASE-VALIDATION-0.4.0.md)、[0.3.0](RELEASE-VALIDATION-0.3.0.md) 与 [0.2.0](RELEASE-VALIDATION-0.2.0.md) 验证记录仅作为历史依据。
+历史记录见 [0.4.1](RELEASE-VALIDATION-0.4.1.md)、[0.4.0](RELEASE-VALIDATION-0.4.0.md)、[0.3.0](RELEASE-VALIDATION-0.3.0.md) 和 [0.2.0](RELEASE-VALIDATION-0.2.0.md)。

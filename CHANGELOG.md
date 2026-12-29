@@ -1,6 +1,16 @@
 # 变更记录
 
-## 0.4.2 — 本地修复版，未发布
+## 0.5.0 — 2026-12-29
+
+- 内置官方 [Kimi Code CLI 2.11.1](https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.11.1) 和同版 Web 界面。兼容新的 `web-dist` 目录与主程序内的会话索引，移除额外的 ws 和 qrcode 安装步骤。
+- 修复 MOR-M1 上重新安装后 Node 无法执行（`errno 13`）。Node、Python、Git、ripgrep 等 9 个程序改用独立授权的私有 HNP。重签需要支持 HNP 内的 ELF 代码签名。
+- 覆盖安装优先使用较新的运行时。下载前若官方版本有变化，界面会刷新目标并等待重新确认。修复版本行停留在旧值的问题，增加“重新检查”入口。
+- 升级前检查网页入口和脚本，首次启动确认本地服务和网页都可用。发布包校验覆盖整个 CLI、Web 资源与 HNP 内的程序。
+- 合入 0.4.2 的键盘粘贴修正，调整原生窗口设置背景色的时机。应用权限不变。
+
+从 0.4.x 升级请直接用原证书覆盖安装新版 HAP。详见[安装说明](docs/INSTALL.md)和[验证记录](docs/RELEASE-VALIDATION.md)。
+
+## 0.4.2 — 本地修复版，未单独发布
 
 - 修复窗口外层的 `onKeyEventDispatch` 截住发给 ArkWeb 的物理按键，导致本机 Ctrl+V 无法触发剪贴板读取的问题；Esc 关闭更新对话框改用冒泡阶段的 `onKeyEvent`，网页先正常处理按键。
 - 沿用 0.4.1 的剪贴板权限和签名配置；MOR-M1 / API 26 覆盖升级后，用户用本机实体键盘 Ctrl+V 粘贴 QQ 图片通过，投屏画面和系统剪贴板记录均确认；详见 `docs/RELEASE-VALIDATION-0.4.2.md`。

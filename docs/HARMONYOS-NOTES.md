@@ -4,7 +4,15 @@
 
 开发本项目时查证过的事实与出处。“真机实测”一节来自 MOR-M1（HarmonyOS 7.0.0.111，API 26，HongMeng Kernel 1.13.0）。
 
-## Kimi Code CLI / Web
+## 0.5.0 适配记录
+
+- 实测环境为 MOR-M1、HarmonyOS 7.0.0.136、API 26。旧版已有安装能从 `libs/arm64` 启动 Node。同证书重装原布局后，`access(X_OK)` 对 `node.bin` 连续返回 EACCES。新旧 HAP 内 Node、启动库和兼容库摘要相同，Node 均为 0755。无法由此推断所有系统版本的行为。
+- 依据[华为模块配置说明](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/module-configuration-file/)，将 9 个程序放入 `hnp/arm64-v8a/kimiruntime.hnp`，设置 private 和 independentSign，保留每个程序的 `.permission`。同一台机器、原签名和原权限下，服务和 Bash 工具恢复运行。
+- 私有包版本跟随外壳。Node、Python、Git 和 rg 从 `/data/app/kimiruntime.org/kimiruntime_<外壳版本>/bin` 启动。兼容库、Python 扩展和依赖仍由 HAP 签名并安装在 libs。升级 JavaScript 运行时不改变这些路径。
+- 2.11.1 的官方 npm 包要求 Node ≥ 24.15。新包为 `dist/main.mjs`、`web-dist/index.html`、`web-dist/boot.js` 及静态资源，不再提供 `dist/search-worker.mjs`。会话查询使用本地 SQLite。旧 worker 的适配保留给采用旧结构的运行时。
+- 0.4.2 的更新器遇到 npm 最新版本变化后反复提交缓存版本。新版本先保存最新检查结果，提示重新确认，并在更新窗口提供独立的“重新检查”。ArkUI 的 `@Builder` 普通参数是值传递，版本行改在 Text 内读取状态，保证窗口打开期间更新。
+
+## Kimi Code CLI / Web（早期版本）
 
 - 本机 `~/.kimi-code/bin/kimi` 是 Node v24.15.0 SEA（`__NODE_SEA_BLOB`），内嵌 `main.cjs` + Web UI + 少量 `.node`。
 - 官方发布清单 `https://code.kimi.com/kimi-code/binaries/<ver>/manifest.json` 只有
